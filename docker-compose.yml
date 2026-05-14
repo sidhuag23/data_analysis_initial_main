@@ -1,0 +1,162 @@
+# =====================================================================
+# SDG 7.2 Energy Transition Intelligence Platform
+# Full microservices stack -- one command brings up the whole system:
+#     docker compose up --build
+#
+# Services (each an independent container):
+#   postgres       :5432  -- the Data Warehouse
+#   etl            :8001  -- Extract / Transform / Load
+#   warehouse      :8002  -- Query engine over the warehouse
+#   analytics      :8003  -- Descriptive + Diagnostic analytics
+#   ml             :8004  -- ARIMA / Logistic / Random Forest
+#   prescriptive   :8005  -- Monte Carlo + Rule engine
+#   gateway        :8000  -- API Gateway (single front door)
+#   frontend       :8501  -- Streamlit dashboard
+# =====================================================================
+version: "3.9"
+
+services:
+
+  # ------------------- DATA WAREHOUSE (PostgreSQL) -------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sdg_warehouse
+      POSTGRES_USER: sdg_user
+      POSTGRES_PASSWORD: sdg_pass
+    volumes:
+      - warehouse_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sdg_user -d sdg_warehouse"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks: [sdg_net]
+
+  # ------------------- ETL SERVICE -------------------
+  etl:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: etl
+      PORT: 8001
+      DB_HOST: postgres
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data            # mount raw CSVs + sqlite fallback
+    ports: ["8001:8001"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sdg_net]
+
+  # ------------------- WAREHOUSE SERVICE -------------------
+  warehouse:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: warehouse
+      PORT: 8002
+      DB_HOST: postgres
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports: ["8002:8002"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sdg_net]
+
+  # ------------------- ANALYTICS SERVICE -------------------
+  analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: analytics
+      PORT: 8003
+      DB_HOST: postgres
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports: ["8003:8003"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sdg_net]
+
+  # ------------------- MACHINE LEARNING SERVICE -------------------
+  ml:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: ml
+      PORT: 8004
+      DB_HOST: postgres
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports: ["8004:8004"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sdg_net]
+
+  # ------------------- PRESCRIPTIVE SERVICE -------------------
+  prescriptive:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: prescriptive
+      PORT: 8005
+      DB_HOST: postgres
+      DATA_DIR: /app/data
+      ANALYTICS_URL: http://analytics:8003
+      ML_URL: http://ml:8004
+    volumes:
+      - ./data:/app/data
+    ports: ["8005:8005"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sdg_net]
+
+  # ------------------- API GATEWAY -------------------
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      SERVICE: gateway
+      PORT: 8000
+      ETL_URL: http://etl:8001
+      WAREHOUSE_URL: http://warehouse:8002
+      ANALYTICS_URL: http://analytics:8003
+      ML_URL: http://ml:8004
+      PRESCRIPTIVE_URL: http://prescriptive:8005
+    ports: ["8000:8000"]
+    depends_on: [etl, warehouse, analytics, ml, prescriptive]
+    networks: [sdg_net]
+
+  # ------------------- STREAMLIT FRONTEND -------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    environment:
+      GATEWAY_URL: http://gateway:8000
+    ports: ["8501:8501"]
+    depends_on: [gateway]
+    networks: [sdg_net]
+
+# ---------------------------------------------------------------------
+volumes:
+  warehouse_data:        # persists PostgreSQL data between restarts
+
+networks:
+  sdg_net:
+    driver: bridge

@@ -1,0 +1,24 @@
+# =====================================================================
+# Shared Dockerfile for ALL backend microservices.
+# Each service runs the SAME image but a different module via $SERVICE.
+# This keeps the build simple -- one image, six containers.
+# =====================================================================
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# install backend dependencies (cached layer)
+COPY requirements-backend.txt .
+RUN pip install --no-cache-dir -r requirements-backend.txt
+
+# copy shared code + all services
+COPY shared/   ./shared/
+COPY services/ ./services/
+
+# SERVICE env var picks which microservice to run (set in docker-compose)
+#   e.g. SERVICE=etl  ->  services.etl.main:app
+ENV SERVICE=gateway
+ENV PORT=8000
+
+# uvicorn launches the chosen service's FastAPI app
+CMD uvicorn services.${SERVICE}.main:app --host 0.0.0.0 --port ${PORT}
